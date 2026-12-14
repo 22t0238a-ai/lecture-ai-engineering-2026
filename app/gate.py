@@ -34,7 +34,27 @@ EXPERIMENT = "lec08-gate"
 
 # 回答の中の出典「第N回・PDF p.N」。N（回）を取り出す
 CITATION = re.compile(r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*p\.?\s*\d+")
-CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回"}
+# 出典の回と、そのあとに続くページの並び。「第2回・PDF p.51, p.52」「第2回・PDF p.51、52」「第2回・PDF p.51-53」に対応する
+CITATION_PAGES = re.compile(
+    r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*"
+    r"(p\.?\s*\d+(?:\s*(?:[,、，]|[-–〜~])\s*(?:p\.?\s*)?\d+)*)"
+)
+PAGE_RANGE = re.compile(r"(\d+)\s*[-–〜~]\s*(?:p\.?\s*)?(\d+)|(\d+)")
+CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回",
+               "cited_pages_retrieved": "出典のページ"}
+
+
+def cited_pages(answer: str) -> set[tuple[int, int]]:
+    """回答の出典から (回, ページ) を取り出す。範囲（p.51-53）は、間のページも含める。"""
+    pages = set()
+    for lecture, page_list in CITATION_PAGES.findall(answer):
+        for start, end, single in PAGE_RANGE.findall(page_list):
+            if single:
+                pages.add((int(lecture), int(single)))
+            else:
+                lo, hi = sorted((int(start), int(end)))
+                pages |= {(int(lecture), p) for p in range(lo, min(hi, lo + 50) + 1)}
+    return pages
 
 # 答えを決めるもの（モデル・指示・参照データ・行動・物差し）と、run に記録する項目の対応
 CATEGORIES = {
@@ -157,12 +177,15 @@ def check_answer(answer: str, called: list[str], search_errors: list[str], expec
     retrieved は、検索で取得したページの (回, ページ) の集まり。例: {(2, 51), (2, 52)}
     """
     cited = {int(n) for n in CITATION.findall(answer)}
-    # TODO(第8回 宿題・実装): 回答に書いたページが retrieved に含まれるかを確かめるルールを足そう
+    # 第8回 宿題・実装：回答に書いたページが、すべて検索で取得したページに含まれるか。
+    # 出典がない回答は「出典」のルールで不合格になるので、ここでは重ねて落とさない。
+    pages = cited_pages(answer)
     return {
         "citation": bool(cited),
         "searched": "search_materials" in called,
         "no_search_error": not search_errors,
         "expected_lecture": expect_lecture in cited,
+        "cited_pages_retrieved": pages <= retrieved,
     }
 
 
